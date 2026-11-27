@@ -61,7 +61,7 @@ function updateStep(i){
   $('#step-number').textContent=String(i+1).padStart(2,'0');
   const headlines=['Proteína<br>real.', 'Por<br>dentro.', 'Mordida<br>surreal.', flavors[active].name.split(' ').join('<br>')];
   const caps=['Blend de proteínas do leite.','Porção de 60 g. <a href="'+product(active)+'">Ver rótulo oficial ↗</a>',flavors[active].food,'Linha BOLD 60 g · 21 g de proteína na fórmula atual.'];
-  $('#inside-title').innerHTML=headlines[i];panel.innerHTML=caps[i];
+  $('#inside-title').innerHTML=mobile?headlines[i].replaceAll('<br>',' '):headlines[i];panel.innerHTML=caps[i];
   $('#inside-title').style.fontSize=i===3?(mobile?'42px':'82px'):'';
   [...$('#steps').children].forEach((b,k)=>b.setAttribute('aria-pressed',i===k));
 }
