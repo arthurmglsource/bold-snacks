@@ -13,3 +13,35 @@
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
 #flavors{overflow:clip}#storm img[hidden]{display:none}
 @media(max-width:819px) and (orientation:landscape){#flavors{min-height:350px}}
+
+/* Give every product image a fully resolved box before applying contain. */
+.card .pk {
+  display: block;
+  height: auto;
+  bottom: 10%;
+}
+.pk img {
+  position: absolute;
+  inset: 0;
+  max-height: 100%;
+}
+.slot img, .tile img {
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+}
+@media (min-width: 820px) {
+  #title { top: min(calc(50% + 261 * var(--u)), calc(100% - 110 * var(--u) - 10px)); }
+  #count { top: min(calc(50% + 226 * var(--u)), calc(100% - 183 * var(--u) - 6px)); }
+}
+@media (min-width: 820px) and (max-height: 560px) {
+  #count { top: 74px; }
+}
+@media (max-width: 819px) {
+  #inside-title { font-size: 44px; }
+  .card .pk { top: 28%; }
+}
+
+#fallback .foil-edge { position:absolute; height:calc(2 * var(--half-depth)); }
+#fallback > div img { transform:translateZ(var(--half-depth)); }
+#fallback > div img+img { transform:rotateY(180deg) translateZ(var(--half-depth)); }

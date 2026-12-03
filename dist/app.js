@@ -8,7 +8,8 @@ const flavors = [
   {name:'Pistache',slug:'pistache',color:'#bccb6f',food:'Recheio de pistache com pedacinhos e cobertura sabor chocolate branco.',nutrition:['251',null,null,'0','21']}
 ];
 const nutritionLabels = ['Energia (kcal)','Carboidratos (g)','Açúcares totais (g)','Açúcares adicionados (g)','Proteínas (g)','Gorduras totais (g)','Gorduras saturadas (g)','Gorduras trans (g)','Fibras alimentares (g)','Sódio (mg)'];
-const bar=i=>'assets/bar'+i+'.webp', bite=i=>'assets/bite'+i+'.webp';
+const barAspects=[274/801,234/686,574/1717,454/1224,469/1229];
+const bar=i=>'assets/bar'+i+'.webp?v=5', bite=i=>'assets/bite'+i+'.webp';
 const product=i=>official+'/products/bold-'+flavors[i].slug;
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 const fine=matchMedia('(hover: hover) and (pointer: fine)');
@@ -31,7 +32,7 @@ const title=$('#title'), count=$('#count'), panel=$('#inside-caption'), cards=$(
 const choiceBox=$('#choices'), packBox=$('#pack'), buy=$('#buy'), basket=$('#basket'), dialog=$('#cart');
 let pos=1,target=1,active=1,slide,swap,overlay,step=0,angle=0,flip,pendingStep,entered=false;
 let autoplay=!reduce.matches,lastInput=performance.now(),w=0,h=0,heroHeight=0,mobile=false,pinHeight=0,scene;
-let currentStates=[], drag, scrollTarget=null, lastTime=performance.now(), centeredCard=false;
+let currentStates=[], drag, scrollTarget=null, scrollPosition=0, lastTime=performance.now(), centeredCard=false;
 const tilt=flavors.map(()=>({x:0,y:0,poke:0}));
 const bitPositions=[[.14,.22,-14],[.86,.18,22],[.07,.74,12],[.655,.15,-10],[.205,.885,30]];
 bitPositions.forEach(([x,y,r],i)=>{
@@ -117,7 +118,7 @@ flavors.forEach((f,i)=>{
   const preview=document.createElement('button');preview.className='pk';preview.setAttribute('aria-label','Animar embalagem de '+f.name);preview.append(img(bar(i)));
   preview.onclick=()=>{
     tilt[i].poke=performance.now();
-    if(i!==active)animate(preview.firstChild,[{scale:'1'},{scale:'1.06 .93',offset:.3},{scale:'.97 1.04',offset:.6},{scale:'1'}],500);
+    if(!card.classList.contains('live'))animate(preview.firstChild,[{scale:'1'},{scale:'1.06 .93',offset:.3},{scale:'.97 1.04',offset:.6},{scale:'1'}],500);
   };
   const add=document.createElement('button');add.className='add';add.textContent='+';add.setAttribute('aria-label','Adicionar '+f.name+' à sacola');
   add.onclick=async()=>{await fly(preview,i);addCart([i])};
@@ -320,12 +321,14 @@ function release(e,cancelled){
 }
 arc.onpointerup=e=>release(e,false);
 arc.onpointercancel=e=>release(e,true);
+arc.onlostpointercapture=e=>release(e,true);
 window.addEventListener('pointerup',e=>release(e,false));
 window.addEventListener('pointerdown',()=>{scrollTarget=null},{passive:true});
 window.addEventListener('wheel',e=>{
   if(!entered||mobile||!fine.matches||reduce.matches||e.ctrlKey||e.shiftKey||Math.abs(e.deltaX)>Math.abs(e.deltaY)||dialog.open)return;
   e.preventDefault();
-  scrollTarget=clamp((scrollTarget??scrollY)+e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?h:1),0,document.documentElement.scrollHeight-h);
+  if(scrollTarget===null)scrollPosition=scrollY;
+  scrollTarget=clamp((scrollTarget??scrollPosition)+e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?h:1),0,document.documentElement.scrollHeight-h);
 },{passive:false});
 
 const slotData=[[0,0,430,0,0],[245,24,330,4,16],[452,44,312,8,26],[660,80,296,12,34],[860,118,280,15,40]];
@@ -342,13 +345,41 @@ const fallbackPieces=Array.from({length:12},()=>{
   const el=document.createElement('div'), face=img(bar(1)), back=img(bar(1));
   el.append(face,back);fallback.append(el);return {el,face,back,index:-1};
 });
+let fallbackOutlines;
+async function prepareFoilEdges(){
+  const {default:meshes}=await import('./pack-meshes.js');
+  fallbackOutlines=meshes.map(({points,outline,w,h})=>{
+    // Keep seal detail while limiting the number of CSS surfaces on low-end devices.
+    const ring=[];
+    for(const vertex of outline){
+      const x=points[3*vertex]+.5,y=points[3*vertex+1]+.5,last=ring.at(-1);
+      if(!last||Math.hypot(x-last.x,y-last.y)>h/120)ring.push({x,y});
+    }
+    return ring.map((point,i)=>{
+      const next=ring[(i+1)%ring.length],dx=next.x-point.x,dy=next.y-point.y;
+      return {x:100*(point.x+next.x)/(2*w),y:100*(point.y+next.y)/(2*h),length:100*Math.hypot(dx,dy)/w,angle:Math.atan2(dy,dx)};
+    });
+  });
+  fallbackPieces.forEach(piece=>{piece.index=-1});
+}
+function setFoilEdges(element,i){
+  element.querySelectorAll('.foil-edge').forEach(edge=>edge.remove());
+  if(!fallbackOutlines)return;
+  for(const segment of fallbackOutlines[i]){
+    const edge=document.createElement('i');
+    edge.className='foil-edge';
+    Object.assign(edge.style,{left:segment.x+'%',top:segment.y+'%',width:segment.length+'%',backgroundColor:flavors[i].color,transform:'translate(-50%,-50%) rotateZ('+segment.angle+'rad) rotateX(90deg)'});
+    element.append(edge);
+  }
+}
 function renderFallback(states){
   fallbackPieces.forEach((piece,i)=>{
     const s=states[i];
     piece.el.hidden=!s||s.op<.015;
     if(piece.el.hidden)return;
-    if(piece.index!==s.i){piece.face.src=bar(s.i);piece.back.src=backUrls[s.i]||bar(s.i);piece.index=s.i}
-    const bw=s.h/2.78;
+    if(piece.index!==s.i){piece.face.src=bar(s.i);piece.back.src=backUrls[s.i]||bar(s.i);piece.index=s.i;setFoilEdges(piece.el,s.i)}
+    const bw=s.h*barAspects[s.i];
+    piece.el.style.setProperty('--half-depth',s.h*.012+'px');
     Object.assign(piece.el.style,{left:s.x-bw/2+'px',top:s.y-s.h/2+'px',width:bw+'px',height:s.h+'px',opacity:s.op,zIndex:Math.round(s.z+200),transform:'perspective(1200px) rotateZ('+s.rz+'deg) rotateY('+s.ry+'deg) rotateX('+s.rx+'deg) scale('+s.sx+','+s.sy+')'});
   });
 }
@@ -357,7 +388,7 @@ function loadImage(src){
 }
 const backUrls=[];
 function makeBack(image,i){
-  const canvas=document.createElement('canvas');canvas.width=390;canvas.height=1084;
+  const canvas=document.createElement('canvas');canvas.width=390;canvas.height=Math.round(390/barAspects[i]);
   const g=canvas.getContext('2d'), f=flavors[i], width=canvas.width,height=canvas.height;
   g.translate(width,0);g.scale(-1,1);g.drawImage(image,0,0,width,height);g.resetTransform();
   g.globalCompositeOperation='source-atop';
@@ -365,10 +396,11 @@ function makeBack(image,i){
   const sheen=g.createLinearGradient(0,0,width,0);
   sheen.addColorStop(0,'#22112540');sheen.addColorStop(.28,'#ffffff4d');sheen.addColorStop(.8,'#ffffff00');sheen.addColorStop(1,'#22112555');
   g.fillStyle=sheen;g.fillRect(0,0,width,height);
+  g.scale(1,height/1084);
   g.textAlign='center';g.fillStyle='#19151e';g.font='800 78px Urbane';g.fillText('BOLD',195,179);
   g.font='800 24px Urbane';g.fillText(f.name.toUpperCase()+' · 60 G',195,220);
   g.fillStyle='#fff9ed';g.beginPath();g.roundRect(39,260,312,416,17);g.fill();
-  g.fillStyle='#19151e';g.font='800 25px Urbane';g.fillText('INFORMAÇÃO NUTRICIONAL',195,305);
+  g.fillStyle='#19151e';g.font='800 25px Urbane';g.fillText('INFORMAÇÃO NUTRICIONAL',195,305,268);
   g.font='15px monospace';g.fillText('Porção de 60 g (1 barra)',195,336);
   let y=372;
   f.nutrition.forEach((value,index)=>{
@@ -386,11 +418,11 @@ Promise.all([Promise.all(flavors.map((_,i)=>loadImage(bar(i)))),document.fonts.r
   const backs=images.map(makeBack);
   backs.forEach((c,i)=>{backUrls[i]=c.toDataURL('image/webp')});
   fallbackPieces.forEach(piece=>{piece.index=-1});
-  const {createScene}=await import('./scene.js');
+  const {createScene}=await import('./scene.js?v=5');
   scene=createScene($('#gl'),images,backs,12);
   fallback.hidden=true;
-}).catch(error=>console.info('Prévia 2D disponível.',error));
-$('#gl').addEventListener('webglcontextlost',e=>{e.preventDefault();scene=null;fallback.hidden=false});
+}).catch(()=>prepareFoilEdges());
+$('#gl').addEventListener('webglcontextlost',e=>{e.preventDefault();scene=null;fallback.hidden=false;prepareFoilEdges()});
 const intro=$('#intro');
 let introStamp,introEnd;
 function finishIntro(){
@@ -426,6 +458,7 @@ function beginIntro(){
   introEnd=setTimeout(finishIntro,4700);
 }
 function resize(){
+  scrollTarget=null;
   w=document.documentElement.clientWidth;h=window.innerHeight;mobile=w<820;
   heroHeight=hero.clientHeight;pinHeight=$('.pin').clientHeight;
   root.style.setProperty('--k',Math.min(w/(mobile?390:1440),pinHeight/(mobile?780:900)));
@@ -458,9 +491,12 @@ const frontFrame=front.querySelector('.frame');
 function frame(t){
   const dt=Math.min(50,t-lastTime);lastTime=t;
   if(scrollTarget!==null){
-    const current=scrollY;
-    if(Math.abs(scrollTarget-current)<1){window.scrollTo(0,scrollTarget);scrollTarget=null}
-    else window.scrollTo(0,mix(current,scrollTarget,1-Math.exp(-dt/120)));
+    // Keep fractional progress even when the browser rounds scrollY to a pixel.
+    scrollPosition=mix(scrollPosition,scrollTarget,1-Math.exp(-dt/120));
+    if(Math.abs(scrollTarget-scrollPosition)<1){
+      window.scrollTo(0,scrollTarget);
+      scrollTarget=null;
+    }else window.scrollTo(0,scrollPosition);
   }
   const ht=hero.getBoundingClientRect(), sec=inside.getBoundingClientRect(), st=shop.getBoundingClientRect();
   if(entered&&autoplay&&!drag&&!document.hidden&&ht.bottom>heroHeight*.6&&t-lastInput>=3200)goTo(target+1);
@@ -527,18 +563,20 @@ function frame(t){
   const j=target;
   const a=arcState(j,t,ht.top);
   const restAngle=angle+(reduce.matches?0:720*q);
-  const b={x:r.x+r.width/2,y:r.y+r.height/2+(reduce.matches?0:Math.sin(t/2600*Math.PI*2)*6),h:r.height,rz:14,ry:restAngle,rx:0,z:0,op:1,sx:1,sy:1,shadow:1};
+  const b={x:r.x+r.width/2,y:r.y+r.height/2+(reduce.matches?0:Math.sin(t/2600*Math.PI*2)*6),h:Math.min(r.height*.96,r.width/barAspects[mod(target)]),rz:14,ry:restAngle,rx:0,z:0,op:1,sx:1,sy:1,shadow:1};
   const i=mod(target);
   if(p3>0&&mobile&&!centeredCard){
     const card=cardNodes[i];
     cards.scrollTo({left:card.offsetLeft-cards.offsetLeft-(cards.clientWidth-card.offsetWidth)/2,behavior:reduce.matches?'instant':'smooth'});
     centeredCard=true;
   }
-  const cRect=cardButtons[i].getBoundingClientRect(), tv=tilt[i];
+  const cardButton=cardButtons[i], cRect=cardButton.getBoundingClientRect(), tv=tilt[i];
+  const cardHeight=Math.min(cardButton.clientHeight,cardButton.clientWidth/barAspects[i]);
   const poke=reduce.matches||!tv.poke?1:clamp((t-tv.poke)/500);
-  const c={x:cRect.x+cRect.width/2,y:cRect.y+cRect.height/2,h:Math.min(cRect.height,cRect.width*2.78),rz:0,ry:360*Math.round(restAngle/360)+tv.x*14,rx:-tv.y*14,z:24,op:cRect.bottom>0&&cRect.top<h?1:0,sx:1+Math.sin(poke*Math.PI*2)*.06,sy:1-Math.sin(poke*Math.PI*2)*.075,shadow:.7};
+  const c={x:cRect.x+cRect.width/2,y:cRect.y+cRect.height/2,h:cardHeight,rz:0,ry:360*Math.round(restAngle/360)+tv.x*14,rx:-tv.y*14,z:24,op:cRect.bottom>0&&cRect.top<h&&cRect.right>0&&cRect.left<w?1:0,sx:1+Math.sin(poke*Math.PI*2)*.06,sy:1-Math.sin(poke*Math.PI*2)*.075,shadow:.7};
   const states=[];
-  if(entered){
+  const onJourney=entered&&st.bottom>0&&p3<1;
+  if(onJourney){
     if(p1<1){
       const mid=Math.floor(pos);
       for(let k=-5;k<=5;k++){
@@ -552,11 +590,15 @@ function frame(t){
     let traveller=p3>0?blend({...a,...b},c,sine(p3)):blend(a,b,sine(p1));
     if(sec.bottom<0&&st.bottom<0)traveller.op=0;
     states.push(traveller);
-    cardNodes.forEach((card,k)=>card.classList.toggle('live',k===i&&p3>.12));
   }
+  const flightInCard=onJourney&&p3>.52&&c.op>0;
+  cardNodes.forEach((card,k)=>card.classList.toggle('live',k===i&&flightInCard));
+  const needsRender=states.length>0||currentStates.length>0;
   currentStates=states;
-  if(scene)scene.render(states,w,h,mobile);
-  else renderFallback(states);
+  if(needsRender){
+    if(scene)scene.render(states,w,h,mobile);
+    else renderFallback(states);
+  }
   storm.forEach(({item,phase,angle:theta,spin,size})=>{
     const s=clamp((q-.45*phase)/.55);
     const shown=visible&&!reduce.matches&&q>0&&q<1&&s>0&&s<1;

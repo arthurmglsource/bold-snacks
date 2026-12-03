@@ -1,4 +1,5 @@
 import * as T from 'three';
+import packMeshes from './pack-meshes.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 
 export function createScene(canvas, fronts, backs, length) {
@@ -16,26 +17,47 @@ export function createScene(canvas, fronts, backs, length) {
   const key = new T.DirectionalLight(0xffffff,1.1);
   key.position.set(-.6,.9,1.4);
   scene.add(key);
-  const BH = 2.78;
-  const makeGeometry = sign => {
-    const geo = new T.PlaneGeometry(1,BH,30,64);
-    const uv=geo.attributes.uv, points=geo.attributes.position;
-    for(let i=0;i<points.count;i++){
-      const u=uv.getX(i), v=uv.getY(i), e=Math.min(v,1-v);
-      const across=Math.pow(Math.max(0,1-Math.pow(Math.abs(2*u-1),2.6)),.62);
-      const along=Math.pow(Math.min(1,Math.max(0,(e-.062)/.11)),.7);
-      const z=e<.062?.005+.006*Math.abs(Math.sin(u*Math.PI*34)):.01+.118*across*along+.004*Math.sin(23*u+31*v)*across;
-      points.setZ(i,sign*z);
-      if(sign<0) uv.setX(i,1-u);
+  // Source coordinates are pixel centres in the upright, padded packshot.
+  // Front and back share the measured perimeter with the foil edge.
+  const BH = 3;
+  const buildWrapper = ({w,h,points,triangles,outline}) => {
+    const surface = sign => {
+      const positions=[], uvs=[];
+      for(let i=0;i<points.length;i+=3){
+        const u=(points[i]+.5)/w, v=1-(points[i+1]+.5)/h;
+        positions.push((u-.5)*BH*w/h,(v-.5)*BH,sign*points[i+2]/10000);
+        uvs.push(sign>0?u:1-u,v);
+      }
+      const indices=triangles.slice();
+      // The source image has a downward y axis.
+      if(sign>0)for(let i=0;i<indices.length;i+=3){
+        [indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];
+      }
+      const geometry=new T.BufferGeometry();
+      geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+      geometry.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      return geometry;
+    };
+    const front=surface(1),back=surface(-1), positions=[],indices=[];
+    for(const vertex of outline){
+      for(const face of [front,back]){
+        const p=face.attributes.position;
+        positions.push(p.getX(vertex),p.getY(vertex),p.getZ(vertex));
+      }
     }
-    if(sign<0){
-      const ix=geo.index.array;
-      for(let i=0;i<ix.length;i+=3) [ix[i+1],ix[i+2]]=[ix[i+2],ix[i+1]];
+    for(let i=0;i<outline.length;i++){
+      const a=2*i,b=2*((i+1)%outline.length);
+      indices.push(a,b,a+1,b,b+1,a+1);
     }
-    geo.computeVertexNormals();
-    return geo;
+    const edge=new T.BufferGeometry();
+    edge.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    edge.setIndex(indices);edge.computeVertexNormals();
+    return [front,back,edge];
   };
-  const geos=[makeGeometry(1),makeGeometry(-1)];
+  const geos=packMeshes.map(buildWrapper);
+  const foil=['#cc883b','#437dc5','#bc2133','#c8aa7c','#78962f'];
   const toTexture = im=>{
     const tex=new T.CanvasTexture(im);
     tex.colorSpace=T.SRGBColorSpace;
@@ -50,8 +72,8 @@ export function createScene(canvas, fronts, backs, length) {
   const shadowTexture=toTexture(shade), shadowGeo=new T.PlaneGeometry(1.85,BH*1.23);
   const pool=Array.from({length},()=>{
     const group=new T.Group();
-    const faces=geos.map((geo,index)=>{
-      const mat=new T.MeshPhysicalMaterial({map:maps[index][0],transparent:true,alphaTest:.16,roughness:.45,metalness:0,clearcoat:.45,clearcoatRoughness:.32,envMapIntensity:.42});
+    const faces=geos[0].map((geo,index)=>{
+      const mat=new T.MeshPhysicalMaterial({map:index<2?maps[index][0]:null,side:index===2?T.DoubleSide:T.FrontSide,transparent:true,alphaTest:.16,roughness:.45,metalness:0,clearcoat:.45,clearcoatRoughness:.32,envMapIntensity:.42});
       const mesh=new T.Mesh(geo,mat);group.add(mesh);return mesh;
     });
     const shadow=new T.Mesh(shadowGeo,new T.MeshBasicMaterial({map:shadowTexture,transparent:true,depthWrite:false}));
@@ -86,7 +108,9 @@ export function createScene(canvas, fronts, backs, length) {
         group.rotation.set(s.rx*degrees,s.ry*degrees,-s.rz*degrees,'ZYX');
         group.scale.set(scale*s.sx,scale*s.sy,scale);
         faces.forEach((mesh,side)=>{
-          mesh.material.map=maps[side][s.i];
+          mesh.geometry=geos[s.i][side];
+          if(side<2)mesh.material.map=maps[side][s.i];
+          else mesh.material.color.set(foil[s.i]);
           mesh.material.opacity=s.op;
         });
         shadow.position.copy(group.position);
